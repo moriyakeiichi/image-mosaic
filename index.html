@@ -1,0 +1,950 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="画像の選んだ範囲にモザイク・ぼかし・塗りつぶしをかけて保存できるツール。画像はブラウザ内だけで処理し、どこにも送信しません。">
+<title>画像モザイク・ぼかし</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: 作業台型。左に操作パネル、右に画像ステージ。狭い画面では縦に積む。アクセントは青焼きの青。 */
+:root {
+  --bg: #edf0f4;
+  --panel: #ffffff;
+  --ink: #17202c;
+  --muted: #5a6575;
+  --line: #d3d9e2;
+  --accent: #1f45a3;
+  --accent-soft: #e3e9f7;
+  --on-accent: #ffffff;
+  --stage: #dde2ea;
+  --check-a: #eef1f5;
+  --check-b: #d6dce5;
+  --warn: #8a4b00;
+  --warn-soft: #fbf0de;
+  --font-ui: "BIZ UDPGothic", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --font-num: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius: 8px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #10141a; --panel: #181e27; --ink: #e4e9f0; --muted: #98a3b3; --line: #2b3441;
+    --accent: #8aa6f2; --accent-soft: #1f2a44; --on-accent: #0c1220; --stage: #0b0e13;
+    --check-a: #161b22; --check-b: #1e252f; --warn: #f0b56a; --warn-soft: #2c2213;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #10141a; --panel: #181e27; --ink: #e4e9f0; --muted: #98a3b3; --line: #2b3441;
+  --accent: #8aa6f2; --accent-soft: #1f2a44; --on-accent: #0c1220; --stage: #0b0e13;
+  --check-a: #161b22; --check-b: #1e252f; --warn: #f0b56a; --warn-soft: #2c2213;
+  color-scheme: dark;
+}
+
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.app {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.top h1 {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: .02em;
+  text-wrap: balance;
+}
+.top p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: .9rem;
+  max-width: 62ch;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (min-width: 880px) {
+  .layout { grid-template-columns: 272px minmax(0, 1fr); }
+  .panel { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 16px); }
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+@media (min-width: 560px) and (max-width: 879px) {
+  .panel { display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; }
+}
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.label {
+  padding: 0;
+  font-size: .74rem;
+  font-weight: 700;
+  letter-spacing: .1em;
+  color: var(--muted);
+}
+
+.seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.seg label { position: relative; }
+.seg input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.seg span {
+  display: block;
+  padding: 8px 4px;
+  text-align: center;
+  font-size: .88rem;
+  border-left: 1px solid var(--line);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.seg label:first-child span { border-left: 0; }
+.seg input:checked + span {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+.seg input:focus-visible + span {
+  outline: 2px solid var(--ink);
+  outline-offset: -4px;
+}
+
+.btn {
+  font: inherit;
+  font-size: .88rem;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.btn:disabled { opacity: .42; cursor: not-allowed; }
+.btn.primary {
+  width: 100%;
+  padding: 11px 12px;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: .95rem;
+}
+.btn.primary:hover:not(:disabled) { color: var(--on-accent); filter: brightness(1.08); }
+.btn.wide { width: 100%; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+
+input[type="range"] { width: 100%; margin: 2px 0; accent-color: var(--accent); }
+.range-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.readout, .num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: .8rem;
+  color: var(--muted);
+}
+.meta { font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; line-height: 1.5; }
+.meta strong { color: var(--ink); font-weight: 700; }
+.note { margin: 0; font-size: .78rem; color: var(--muted); line-height: 1.55; }
+.tip {
+  margin: 0;
+  font-size: .78rem;
+  line-height: 1.55;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.tip.err { white-space: pre-line; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+
+.stage {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.stage-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: .85rem;
+}
+.stage-bar .left { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.hint { color: var(--muted); }
+.badge {
+  font-size: .72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+}
+.count { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: .82rem; color: var(--ink); }
+.stage-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  padding: 20px;
+  background: var(--stage);
+}
+@media (max-width: 559px) { .stage-body { padding: 10px; min-height: 240px; } }
+.wrap {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  line-height: 0;
+  touch-action: none;
+  cursor: crosshair;
+  background-color: var(--check-a);
+  background-image: conic-gradient(var(--check-b) 25%, transparent 0 50%, var(--check-b) 0 75%, transparent 0);
+  background-size: 16px 16px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
+}
+#cv { display: block; -webkit-user-select: none; user-select: none; }
+.sel {
+  position: absolute;
+  pointer-events: none;
+  border: 2px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .95), inset 0 0 0 1px rgba(255, 255, 255, .95);
+}
+.sel.ellipse { border-radius: 50%; }
+.drop {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--accent-soft) 92%, transparent);
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius);
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+
+.vh {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  z-index: 20;
+  max-width: calc(100% - 32px);
+  transform: translate(-50%, 8px);
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: .88rem;
+  line-height: 1.5;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s ease, transform .18s ease;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+@media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <h1>画像モザイク・ぼかし</h1>
+    <p>画像の上をドラッグして範囲を選ぶと、モザイク・ぼかし・塗りつぶしがかかります。加工はすべてこのブラウザの中で行い、画像をどこにも送信しません。</p>
+  </header>
+
+  <main class="layout">
+    <aside class="panel" aria-label="操作">
+      <div class="group">
+        <span class="label">画像</span>
+        <button type="button" class="btn wide" id="openBtn">画像を開く…</button>
+        <input type="file" id="file" accept="image/*" class="vh" tabindex="-1">
+        <div class="meta" id="meta"><strong id="metaName">見本画像</strong><br><span class="num" id="metaSize"></span><span id="metaNote"></span></div>
+        <p class="tip err" id="loadErr" hidden></p>
+        <p class="note">JPEG・PNG・WebP・GIFに対応。保存は元と同じ形式（JPEGはJPEG、PNGはPNG）です。ドラッグ＆ドロップや、スクリーンショットの貼り付け（Ctrl+V／⌘V）でも開けます。</p>
+      </div>
+
+      <fieldset class="group">
+        <legend class="label">効果</legend>
+        <div class="seg">
+          <label><input type="radio" name="effect" id="fxMosaic" value="mosaic" checked><span>モザイク</span></label>
+          <label><input type="radio" name="effect" id="fxBlur" value="blur"><span>ぼかし</span></label>
+          <label><input type="radio" name="effect" id="fxFill" value="fill"><span>塗りつぶし</span></label>
+        </div>
+        <p class="tip">電話番号や住所など文字を隠すときは「塗りつぶし」か、強めのモザイクに。弱いモザイクやぼかしは読み取られることがあります。</p>
+      </fieldset>
+
+      <fieldset class="group">
+        <legend class="label">形</legend>
+        <div class="seg">
+          <label><input type="radio" name="shape" id="shRect" value="rect" checked><span>四角</span></label>
+          <label><input type="radio" name="shape" id="shEllipse" value="ellipse"><span>楕円</span></label>
+        </div>
+      </fieldset>
+
+      <div class="group">
+        <div class="range-head">
+          <label class="label" for="strength">強さ</label>
+          <output class="readout" id="strengthOut" for="strength"></output>
+        </div>
+        <input type="range" id="strength" min="1" max="10" step="1" value="4">
+        <p class="note">次に選ぶ範囲に適用されます。画像の短辺に対する割合で決まります。</p>
+      </div>
+
+      <div class="group">
+        <span class="label">操作</span>
+        <div class="row3">
+          <button type="button" class="btn" id="undoBtn" title="Ctrl+Z／⌘Z">元に戻す</button>
+          <button type="button" class="btn" id="redoBtn" title="Ctrl+Shift+Z／⌘⇧Z">やり直す</button>
+          <button type="button" class="btn" id="clearBtn">全部外す</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <span class="label">保存</span>
+        <button type="button" class="btn primary" id="saveBtn">加工した画像を保存</button>
+        <p class="note" id="saveNote"></p>
+      </div>
+    </aside>
+
+    <section class="stage" id="stage" aria-label="画像">
+      <div class="stage-bar">
+        <div class="left">
+          <span class="badge" id="badge">見本画像（架空のデータ）</span>
+          <span class="hint" id="hint">画像の上をドラッグして範囲を選ぶ</span>
+        </div>
+        <span class="count" id="count">未加工</span>
+      </div>
+      <div class="stage-body" id="stageBody">
+        <div class="wrap" id="wrap">
+          <canvas id="cv" role="img" aria-label="加工中の画像"></canvas>
+          <div class="sel" id="sel" hidden></div>
+        </div>
+      </div>
+      <div class="drop" id="drop" hidden>ここにドロップして開く</div>
+    </section>
+  </main>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const cv = $('cv');
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  const wrap = $('wrap'), sel = $('sel'), stage = $('stage'), stageBody = $('stageBody'), drop = $('drop');
+  const fileInput = $('file'), openBtn = $('openBtn');
+  const strength = $('strength'), strengthOut = $('strengthOut');
+  const undoBtn = $('undoBtn'), redoBtn = $('redoBtn'), clearBtn = $('clearBtn'), saveBtn = $('saveBtn');
+  const metaName = $('metaName'), metaSize = $('metaSize'), metaNote = $('metaNote');
+  const countEl = $('count'), badge = $('badge'), saveNote = $('saveNote'), loadErr = $('loadErr');
+
+  // iOS 17以前のSafariのcanvas上限（4096×4096相当）。実際に描けるかを試して、ダメならこの面積まで縮小する。
+  const SAFE_AREA = 16777216;
+  const JPEG_QUALITY = 0.92;
+
+  let source = null;      // 元画像（HTMLImageElement か canvas）
+  let sourceUrl = null;
+  let W = 0, H = 0;       // 作業キャンバスの画素数
+  let ops = [];           // 適用済みの加工
+  let redoStack = [];
+  let drag = null;
+  let info = { name: '見本画像.png', type: 'image/png', sample: true, origW: 0, origH: 0, scaled: false };
+
+  // claude.ai のアーティファクト内では downloads 機能で保存。単体のHTMLとして開いたときは通常のダウンロード。
+  const inClaude = !!(window.claude && typeof window.claude.use === 'function');
+  const dlPromise = inClaude ? window.claude.use('downloads').catch(() => null) : Promise.resolve(null);
+
+  const getEffect = () => document.querySelector('input[name="effect"]:checked').value;
+  const getShape = () => document.querySelector('input[name="shape"]:checked').value;
+
+  function sizeFor(effect, level) {
+    const s = Math.min(W, H) || 1000;
+    if (effect === 'mosaic') return Math.max(4, Math.round(s * 0.008 * level));
+    if (effect === 'blur') return Math.max(2, Math.round(s * 0.005 * level));
+    return 0;
+  }
+
+  // ---------- 画像処理 ----------
+  function pixelate(id, b) {
+    const d = id.data, w = id.width, h = id.height;
+    for (let by = 0; by < h; by += b) {
+      const bh = Math.min(b, h - by);
+      for (let bx = 0; bx < w; bx += b) {
+        const bw = Math.min(b, w - bx);
+        let r = 0, g = 0, bl = 0, a = 0;
+        for (let y = by; y < by + bh; y++) {
+          let i = (y * w + bx) * 4;
+          for (let x = 0; x < bw; x++, i += 4) { r += d[i]; g += d[i + 1]; bl += d[i + 2]; a += d[i + 3]; }
+        }
+        const n = bw * bh;
+        r /= n; g /= n; bl /= n; a /= n;
+        for (let y = by; y < by + bh; y++) {
+          let i = (y * w + bx) * 4;
+          for (let x = 0; x < bw; x++, i += 4) { d[i] = r; d[i + 1] = g; d[i + 2] = bl; d[i + 3] = a; }
+        }
+      }
+    }
+  }
+
+  function boxH(src, dst, w, h, r) {
+    const div = 2 * r + 1, last = w - 1;
+    for (let y = 0; y < h; y++) {
+      const row = y * w * 4;
+      let sr = 0, sg = 0, sb = 0, sa = 0;
+      for (let k = -r; k <= r; k++) {
+        const i = row + Math.min(last, Math.max(0, k)) * 4;
+        sr += src[i]; sg += src[i + 1]; sb += src[i + 2]; sa += src[i + 3];
+      }
+      for (let x = 0; x < w; x++) {
+        const o = row + x * 4;
+        dst[o] = sr / div; dst[o + 1] = sg / div; dst[o + 2] = sb / div; dst[o + 3] = sa / div;
+        const ai = row + Math.min(last, x + r + 1) * 4;
+        const ri = row + Math.max(0, x - r) * 4;
+        sr += src[ai] - src[ri]; sg += src[ai + 1] - src[ri + 1];
+        sb += src[ai + 2] - src[ri + 2]; sa += src[ai + 3] - src[ri + 3];
+      }
+    }
+  }
+  function boxV(src, dst, w, h, r) {
+    const div = 2 * r + 1, last = h - 1, stride = w * 4;
+    for (let x = 0; x < w; x++) {
+      const col = x * 4;
+      let sr = 0, sg = 0, sb = 0, sa = 0;
+      for (let k = -r; k <= r; k++) {
+        const i = Math.min(last, Math.max(0, k)) * stride + col;
+        sr += src[i]; sg += src[i + 1]; sb += src[i + 2]; sa += src[i + 3];
+      }
+      for (let y = 0; y < h; y++) {
+        const o = y * stride + col;
+        dst[o] = sr / div; dst[o + 1] = sg / div; dst[o + 2] = sb / div; dst[o + 3] = sa / div;
+        const ai = Math.min(last, y + r + 1) * stride + col;
+        const ri = Math.max(0, y - r) * stride + col;
+        sr += src[ai] - src[ri]; sg += src[ai + 1] - src[ri + 1];
+        sb += src[ai + 2] - src[ri + 2]; sa += src[ai + 3] - src[ri + 3];
+      }
+    }
+  }
+  // ボックスブラー3回でガウスぼかしに近似（Safariは ctx.filter が既定で無効のため自前実装）
+  function blur(id, r) {
+    const a = id.data, tmp = new Uint8ClampedArray(a.length);
+    for (let p = 0; p < 3; p++) { boxH(a, tmp, id.width, id.height, r); boxV(tmp, a, id.width, id.height, r); }
+  }
+
+  function clipShape(g, op) {
+    g.beginPath();
+    if (op.shape === 'ellipse') g.ellipse(op.x + op.w / 2, op.y + op.h / 2, op.w / 2, op.h / 2, 0, 0, Math.PI * 2);
+    else g.rect(op.x, op.y, op.w, op.h);
+    g.clip();
+  }
+
+  function applyOp(op) {
+    if (op.effect === 'fill') {
+      ctx.save(); clipShape(ctx, op);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(op.x, op.y, op.w, op.h);
+      ctx.restore();
+      return;
+    }
+    let px = op.x, py = op.y, pw = op.w, ph = op.h;
+    if (op.effect === 'blur') {
+      const pad = op.size * 3;
+      px = Math.max(0, op.x - pad); py = Math.max(0, op.y - pad);
+      pw = Math.min(W, op.x + op.w + pad) - px; ph = Math.min(H, op.y + op.h + pad) - py;
+    }
+    const id = ctx.getImageData(px, py, pw, ph);
+    if (op.effect === 'mosaic') pixelate(id, op.size); else blur(id, op.size);
+    const t = document.createElement('canvas');
+    t.width = pw; t.height = ph;
+    t.getContext('2d').putImageData(id, 0, 0);
+    ctx.save(); clipShape(ctx, op);
+    ctx.drawImage(t, px, py);
+    ctx.restore();
+    t.width = t.height = 0; // iOSのcanvasメモリ上限対策ですぐ解放
+  }
+
+  function redrawAll() {
+    ctx.clearRect(0, 0, W, H);
+    if (source) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(source, 0, 0, W, H);
+    }
+    for (const op of ops) applyOp(op);
+  }
+
+  function canvasOk() {
+    try {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(W - 1, H - 1, 1, 1);
+      return ctx.getImageData(W - 1, H - 1, 1, 1).data[3] === 255;
+    } catch (e) { return false; }
+  }
+
+  function setSource(src, w, h) {
+    cv.width = w; cv.height = h; W = w; H = h;
+    let scaled = false;
+    if (!canvasOk()) {
+      const s = Math.sqrt(SAFE_AREA / (w * h)) * 0.98;
+      W = Math.max(1, Math.floor(w * s)); H = Math.max(1, Math.floor(h * s));
+      cv.width = W; cv.height = H; scaled = true;
+    }
+    info.origW = w; info.origH = h; info.scaled = scaled;
+    source = src; ops = []; redoStack = [];
+    redrawAll(); layoutCanvas(); updateReadout(); updateUI();
+  }
+
+  // ---------- 表示 ----------
+  function layoutCanvas() {
+    if (!W) return;
+    const cs = getComputedStyle(stageBody);
+    const availW = stageBody.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const availH = Math.max(220, Math.min(window.innerHeight * 0.72, 900));
+    const s = Math.min(availW / W, availH / H, 1);
+    cv.style.width = Math.max(1, Math.floor(W * s)) + 'px';
+    cv.style.height = Math.max(1, Math.floor(H * s)) + 'px';
+  }
+  if ('ResizeObserver' in window) new ResizeObserver(layoutCanvas).observe(stageBody);
+  window.addEventListener('resize', layoutCanvas);
+
+  const FORMAT_NAME = { 'image/png': 'PNG', 'image/jpeg': 'JPEG', 'image/webp': 'WebP', 'image/gif': 'GIF', 'image/bmp': 'BMP', 'image/svg+xml': 'SVG', 'image/heic': 'HEIC', 'image/avif': 'AVIF' };
+  // 保存形式は元画像に合わせる：JPEG→JPEG、PNG→PNG、WebP→WebP。
+  // ブラウザが書き出せない形式は、GIF・BMP・SVGならPNG、HEIC・AVIF（写真）ならJPEG。
+  function outType() {
+    const t = info.type;
+    if (t === 'image/jpeg' || t === 'image/heic' || t === 'image/avif') return 'image/jpeg';
+    if (t === 'image/webp') return 'image/webp';
+    return 'image/png';
+  }
+  // 拡張子は小文字にそろえる。元が .jpeg なら .jpeg、.jpg/.JPG なら .jpg
+  function extFor(blobType) {
+    if (blobType === 'image/jpeg') return info.ext === 'jpeg' ? 'jpeg' : 'jpg';
+    if (blobType === 'image/webp') return 'webp';
+    return 'png';
+  }
+  const labelOf = (t) => t === 'image/png' ? 'PNG' : t === 'image/webp' ? 'WebP（品質92%）' : 'JPEG（品質92%）';
+
+  function updateReadout() {
+    const fx = getEffect();
+    const lv = +strength.value;
+    strength.disabled = fx === 'fill';
+    if (fx === 'fill') strengthOut.textContent = '塗りつぶしは強さなし';
+    else strengthOut.textContent = lv + '/10 · ' + (fx === 'mosaic' ? 'ブロック ' : '半径 ') + sizeFor(fx, lv) + 'px';
+  }
+
+  function updateUI() {
+    undoBtn.disabled = !ops.length;
+    redoBtn.disabled = !redoStack.length;
+    clearBtn.disabled = !ops.length;
+    saveBtn.disabled = !W;
+    countEl.textContent = ops.length ? '加工 ' + ops.length + ' か所' : '未加工';
+    badge.hidden = !info.sample;
+    metaName.textContent = info.name;
+    metaSize.textContent = W ? (FORMAT_NAME[info.type] || '形式不明') + ' · ' + W + ' × ' + H + ' px' : '';
+    metaNote.textContent = info.scaled ? '（元の ' + info.origW + ' × ' + info.origH + ' px から縮小。この端末のcanvas上限のため）' : '';
+    const out = outType();
+    let lead;
+    if (info.sample) lead = labelOf(out) + 'で保存します。';
+    else if (info.type === out) lead = '元と同じ' + labelOf(out) + 'で保存します。';
+    else lead = (FORMAT_NAME[info.type] || 'この形式') + 'では書き出せないため、' + labelOf(out) + 'で保存します。';
+    saveNote.textContent = lead + '撮影日時や位置情報などのExif情報は含まれません。';
+  }
+
+  let toastTimer = 0;
+  function toast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), Math.max(2400, msg.length * 90));
+  }
+
+  // ---------- 読み込み ----------
+  const EXT_TYPE = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', jpe: 'image/jpeg', jfif: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', svg: 'image/svg+xml', heic: 'image/heic', heif: 'image/heic', avif: 'image/avif' };
+  const extOfName = (name) => { const m = /\.([a-z0-9]+)$/i.exec(name || ''); return m ? m[1].toLowerCase() : ''; };
+
+  // ファイル先頭の数バイト（マジックナンバー）で形式を判定する。
+  // 拡張子やMIMEタイプが欠けていたり食い違っていたりしても、中身どおりに判定できる。
+  const why = (e) => (e && e.name && e.name !== 'Error') ? e.name : ((e && e.message) || '不明');
+
+  async function sniff(file) {
+    try {
+      const b = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+      if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47) return { type: 'image/png' };
+      if (b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return { type: 'image/jpeg' };
+      if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
+          b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return { type: 'image/webp' };
+      if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return { type: 'image/gif' };
+      if (b[0] === 0x42 && b[1] === 0x4D) return { type: 'image/bmp' };
+      if (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) {
+        const brand = String.fromCharCode(b[8], b[9], b[10], b[11]);
+        if (/^avi[fs]$/.test(brand)) return { type: 'image/avif' };
+        if (/^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand)) return { type: 'image/heic' };
+      }
+      return { type: '', head: Array.from(b.slice(0, 4), (x) => x.toString(16).padStart(2, '0')).join(' ') };
+    } catch (e) {
+      return { type: '', err: why(e) };
+    }
+  }
+  function detectType(file, name, sniffed) {
+    if (sniffed) return sniffed;
+    const t = (file.type || '').toLowerCase();
+    if (t === 'image/jpg' || t === 'image/pjpeg') return 'image/jpeg';
+    if (/^image\/hei[cf]/.test(t)) return 'image/heic';
+    if (t.startsWith('image/')) return t;
+    return EXT_TYPE[extOfName(name)] || '';
+  }
+
+  // 画像のデコード。表示する環境によって使える方法が違うことがあるので、3つの方法を順に試す。
+  function loadViaImg(src) {
+    return new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => (img.naturalWidth ? res(img) : rej(new Error('サイズ0')));
+      img.onerror = () => rej(new Error('表示できず'));
+      img.src = src;
+    });
+  }
+  function readAsDataURL(blob) {
+    return new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => res(fr.result);
+      fr.onerror = () => rej(fr.error || new Error('読み取れず'));
+      fr.readAsDataURL(blob);
+    });
+  }
+  async function decode(blob) {
+    const tried = [];
+    let url = null;
+    try {                                   // 1) blob: URL（軽くて速い）
+      url = URL.createObjectURL(blob);
+      const img = await loadViaImg(url);
+      return { src: img, w: img.naturalWidth, h: img.naturalHeight, url };
+    } catch (e) {
+      tried.push('blob=' + why(e));
+      if (url) URL.revokeObjectURL(url);
+    }
+    try {                                   // 2) data: URL
+      const img = await loadViaImg(await readAsDataURL(blob));
+      return { src: img, w: img.naturalWidth, h: img.naturalHeight, url: null };
+    } catch (e) {
+      tried.push('data=' + why(e));
+    }
+    if (typeof createImageBitmap === 'function') {
+      try {                                 // 3) createImageBitmap（URLを使わずに直接デコード）
+        const bm = await createImageBitmap(blob);
+        return { src: bm, w: bm.width, h: bm.height, url: null };
+      } catch (e) {
+        tried.push('bitmap=' + why(e));
+      }
+    } else {
+      tried.push('bitmap=非対応');
+    }
+    const err = new Error('all');
+    err.tried = tried;
+    throw err;
+  }
+
+  let loadSeq = 0;
+  async function loadFile(file, fallbackName) {
+    if (!file) return;
+    const seq = ++loadSeq;
+    const name = file.name || fallbackName || '画像';
+    const sn = await sniff(file);
+    const type = detectType(file, name, sn.type);
+    // 種類情報が欠けたファイルには、判定した形式を付け直してから渡す
+    const blob = (type && file.type !== type) ? new Blob([file], { type }) : file;
+    try {
+      const r = await decode(blob);
+      if (seq !== loadSeq) { if (r.url) URL.revokeObjectURL(r.url); return; }
+      if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+      if (source && typeof source.close === 'function') source.close();
+      sourceUrl = r.url;
+      info = { name, type, ext: extOfName(name), sample: false, origW: 0, origH: 0, scaled: false };
+      loadErr.hidden = true;
+      setSource(r.src, r.w, r.h);
+      if (info.scaled) toast('画像が大きいため、この端末で扱えるサイズに縮小しました');
+    } catch (e) {
+      if (seq !== loadSeq) return;
+      const size = file.size >= 1048576 ? (file.size / 1048576).toFixed(1) + 'MB' : file.size >= 1024 ? Math.round(file.size / 1024) + 'KB' : file.size + 'バイト';
+      const lines = [
+        type === 'image/heic'
+          ? 'このブラウザではHEIC（iPhoneの写真形式）を開けません。JPEGに変換してから開くか、Safariで開いてください。'
+          : '画像を読み込めませんでした。',
+        'ファイル：' + name + '（' + size + '）',
+        '判定：' + (FORMAT_NAME[type] || '不明') + '／種類情報：' + (file.type || 'なし')
+          + (sn.err ? '／先頭の読み取り：' + sn.err : '') + (sn.head ? '／先頭：' + sn.head : ''),
+        '試した方法：' + (e.tried || [why(e)]).join('、'),
+      ];
+      loadErr.textContent = lines.join('\n');
+      loadErr.hidden = false;
+      toast('画像を読み込めませんでした。詳しい内容を「画像」の欄に表示しました');
+    }
+  }
+
+  openBtn.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => { loadFile(fileInput.files && fileInput.files[0]); fileInput.value = ''; });
+
+  let dragDepth = 0;
+  const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+  window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; drop.hidden = false; });
+  window.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  window.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) drop.hidden = true; });
+  window.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); dragDepth = 0; drop.hidden = true;
+    loadFile(e.dataTransfer.files[0]);
+  });
+  document.addEventListener('paste', (e) => {
+    const items = Array.from((e.clipboardData && e.clipboardData.items) || []);
+    const item = items.find((i) => i.kind === 'file' && i.type.startsWith('image/'));
+    if (!item) return;
+    e.preventDefault();
+    const f = item.getAsFile();
+    if (f) loadFile(f, '貼り付け画像.png');
+  });
+
+  // ---------- 範囲選択 ----------
+  function toImg(e) {
+    const r = cv.getBoundingClientRect();
+    return {
+      x: Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1) * W,
+      y: Math.min(Math.max((e.clientY - r.top) / r.height, 0), 1) * H,
+    };
+  }
+  function drawSel() {
+    const r = cv.getBoundingClientRect();
+    const sx = r.width / W, sy = r.height / H;
+    const x = Math.min(drag.x0, drag.x1), y = Math.min(drag.y0, drag.y1);
+    sel.style.left = (x * sx) + 'px';
+    sel.style.top = (y * sy) + 'px';
+    sel.style.width = (Math.abs(drag.x1 - drag.x0) * sx) + 'px';
+    sel.style.height = (Math.abs(drag.y1 - drag.y0) * sy) + 'px';
+  }
+  function cancelDrag() { drag = null; sel.hidden = true; }
+
+  wrap.addEventListener('pointerdown', (e) => {
+    if (!W || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    e.preventDefault();
+    try { wrap.setPointerCapture(e.pointerId); } catch (_) {}
+    const p = toImg(e);
+    drag = { id: e.pointerId, x0: p.x, y0: p.y, x1: p.x, y1: p.y, cx: e.clientX, cy: e.clientY };
+    sel.classList.toggle('ellipse', getShape() === 'ellipse');
+    drawSel();
+    sel.hidden = false;
+  });
+  wrap.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const p = toImg(e);
+    drag.x1 = p.x; drag.y1 = p.y;
+    drawSel();
+  });
+  wrap.addEventListener('pointerup', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    cancelDrag();
+    const moved = Math.hypot(e.clientX - d.cx, e.clientY - d.cy);
+    const x = Math.floor(Math.min(d.x0, d.x1)), y = Math.floor(Math.min(d.y0, d.y1));
+    const w = Math.min(W, Math.ceil(Math.max(d.x0, d.x1))) - x;
+    const h = Math.min(H, Math.ceil(Math.max(d.y0, d.y1))) - y;
+    if (moved < 6 || w < 2 || h < 2) return;
+    const effect = getEffect();
+    const op = { effect, shape: getShape(), x, y, w, h, size: sizeFor(effect, +strength.value) };
+    ops.push(op); redoStack = [];
+    applyOp(op);
+    updateUI();
+  });
+  wrap.addEventListener('pointercancel', cancelDrag);
+
+  // ---------- 履歴 ----------
+  function undo() { if (!ops.length) return; redoStack.push(ops.pop()); redrawAll(); updateUI(); }
+  function redo() { if (!redoStack.length) return; const op = redoStack.pop(); ops.push(op); applyOp(op); updateUI(); }
+  function clearAll() {
+    if (!ops.length) return;
+    while (ops.length) redoStack.push(ops.pop());
+    redrawAll(); updateUI();
+    toast('加工をすべて外しました。「やり直す」で1つずつ戻せます');
+  }
+  undoBtn.addEventListener('click', undo);
+  redoBtn.addEventListener('click', redo);
+  clearBtn.addEventListener('click', clearAll);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && drag) { cancelDrag(); return; }
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+    else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
+  });
+
+  document.querySelectorAll('input[name="effect"]').forEach((el) => el.addEventListener('change', updateReadout));
+  strength.addEventListener('input', updateReadout);
+
+  // ---------- 保存 ----------
+  saveBtn.addEventListener('click', async () => {
+    if (!W) return;
+    saveBtn.disabled = true;
+    try {
+      const want = outType();
+      const blob = await new Promise((res) => cv.toBlob(res, want, JPEG_QUALITY));
+      if (!blob) { toast('画像を書き出せませんでした'); return; }
+      const base = info.name.replace(/\.[^.]+$/, '') || '画像';
+      const filename = base + '_加工.' + extFor(blob.type);
+      // WebPの書き出しに対応していないブラウザ（Safariなど）はPNGで返してくる
+      const fellBack = blob.type !== want ? '（このブラウザは' + (FORMAT_NAME[want] || 'この形式') + 'で書き出せないためPNGにしました）' : '';
+
+      if (inClaude) {
+        const dl = await dlPromise;
+        if (!dl) { toast('この表示では保存できません。ブラウザで開き直してください'); return; }
+        try {
+          const r = await dl.save({ filename, data: blob });
+          if (r && r.status === 'saved') toast('保存しました：' + filename + fellBack);
+        } catch (err) {
+          const code = err && err.code;
+          const msg = {
+            declined: '保存をキャンセルしました',
+            rate_limited: '少し待ってから、もう一度保存してください',
+            host_unavailable: 'このアプリでは保存できません。ブラウザかパソコンで開いてください',
+            too_large: '画像が大きすぎて保存できませんでした',
+          }[code] || '保存できませんでした';
+          toast(msg);
+        }
+        return;
+      }
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast('保存しました：' + filename + fellBack);
+    } finally {
+      saveBtn.disabled = !W;
+    }
+  });
+
+  // ---------- 見本画像（架空のデータ） ----------
+  function roundRect(g, x, y, w, h, r) {
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+  }
+  function makeSample() {
+    const c = document.createElement('canvas');
+    c.width = 1200; c.height = 900;
+    const g = c.getContext('2d');
+    const F = '"BIZ UDPGothic","Hiragino Sans","Yu Gothic",Meiryo,sans-serif';
+    g.fillStyle = '#e8edf3'; g.fillRect(0, 0, 1200, 900);
+    g.save();
+    g.shadowColor = 'rgba(20,30,50,.18)'; g.shadowBlur = 30; g.shadowOffsetY = 8;
+    roundRect(g, 110, 80, 980, 740, 28); g.fillStyle = '#ffffff'; g.fill();
+    g.restore();
+    g.save(); roundRect(g, 110, 80, 980, 740, 28); g.clip();
+    g.fillStyle = '#1f45a3'; g.fillRect(110, 80, 980, 150);
+    g.restore();
+    g.textBaseline = 'middle';
+    g.fillStyle = '#ffffff'; g.font = '700 40px ' + F; g.fillText('連絡先', 170, 155);
+    g.font = '400 26px ' + F; g.textAlign = 'right'; g.fillText('見本データ', 1030, 155); g.textAlign = 'left';
+    g.fillStyle = '#cfd8e6'; g.beginPath(); g.arc(250, 330, 80, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#1f45a3'; g.font = '700 64px ' + F; g.textAlign = 'center'; g.fillText('花', 250, 334); g.textAlign = 'left';
+    g.fillStyle = '#17202c'; g.font = '700 60px ' + F; g.fillText('見本 花子', 370, 305);
+    g.fillStyle = '#5a6575'; g.font = '400 30px ' + F; g.fillText('株式会社サンプル出版　編集部', 370, 368);
+    g.fillStyle = '#e1e6ee'; g.fillRect(170, 455, 860, 2);
+    [['携帯', '090-0000-0000'], ['メール', 'hanako@example.com'], ['住所', '東京都千代田区見本町1-2-3']].forEach(([k, v], i) => {
+      const y = 530 + i * 95;
+      g.fillStyle = '#5a6575'; g.font = '400 28px ' + F; g.fillText(k, 170, y);
+      g.fillStyle = '#17202c'; g.font = '700 44px ' + F; g.fillText(v, 330, y);
+    });
+    return c;
+  }
+  function demoOps() {
+    return [
+      { effect: 'blur', shape: 'ellipse', x: 166, y: 246, w: 168, h: 168, size: sizeFor('blur', 4) },
+      { effect: 'mosaic', shape: 'rect', x: 318, y: 494, w: 470, h: 72, size: sizeFor('mosaic', 4) },
+    ];
+  }
+  function showSample() {
+    const c = makeSample();
+    info = { name: '見本画像.png', type: 'image/png', sample: true, origW: 0, origH: 0, scaled: false };
+    setSource(c, c.width, c.height);
+    ops = demoOps();
+    redrawAll(); updateUI();
+  }
+  showSample();
+  // Webフォントが届いたら、見本のままなら描き直す
+  if (document.fonts && document.fonts.load) {
+    document.fonts.load('700 44px "BIZ UDPGothic"').then(() => {
+      if (info.sample && !redoStack.length && ops.length === 2) { source = makeSample(); redrawAll(); }
+    }).catch(() => {});
+  }
+})();
+</script>
+</body>
+</html>
