@@ -325,7 +325,7 @@ input[type="range"] { width: 100%; margin: 2px 0; accent-color: var(--accent); }
         <input type="file" id="file" accept="image/*" class="vh" tabindex="-1">
         <div class="meta" id="meta"><strong id="metaName">見本画像</strong><br><span class="num" id="metaSize"></span><span id="metaNote"></span></div>
         <p class="tip err" id="loadErr" hidden></p>
-        <p class="note">JPEG・PNG・WebP・GIFに対応。保存は元と同じ形式（JPEGはJPEG、PNGはPNG）です。ドラッグ＆ドロップや、スクリーンショットの貼り付け（Ctrl+V／⌘V）でも開けます。</p>
+        <p class="note">JPEG・PNG・WebP・GIFなどに対応。保存形式は下の「保存」欄に表示されます。ドラッグ＆ドロップや、スクリーンショットの貼り付け（Ctrl+V／⌘V）でも開けます。</p>
       </div>
 
       <fieldset class="group">
@@ -335,7 +335,7 @@ input[type="range"] { width: 100%; margin: 2px 0; accent-color: var(--accent); }
           <label><input type="radio" name="effect" id="fxBlur" value="blur"><span>ぼかし</span></label>
           <label><input type="radio" name="effect" id="fxFill" value="fill"><span>塗りつぶし</span></label>
         </div>
-        <p class="tip">電話番号や住所など文字を隠すときは「塗りつぶし」か、強めのモザイクに。弱いモザイクやぼかしは読み取られることがあります。</p>
+        <p class="tip">電話番号や住所などの文字を隠すときは、隠したい文字全体を「塗りつぶし」で覆ってください。</p>
       </fieldset>
 
       <fieldset class="group">
@@ -582,8 +582,8 @@ input[type="range"] { width: 100%; margin: 2px 0; accent-color: var(--accent); }
     return 'image/png';
   }
   // 拡張子は小文字にそろえる。元が .jpeg なら .jpeg、.jpg/.JPG なら .jpg
-  function extFor(blobType) {
-    if (blobType === 'image/jpeg') return info.ext === 'jpeg' ? 'jpeg' : 'jpg';
+  function extFor(blobType, originalExt) {
+    if (blobType === 'image/jpeg') return originalExt === 'jpeg' ? 'jpeg' : 'jpg';
     if (blobType === 'image/webp') return 'webp';
     return 'png';
   }
@@ -612,7 +612,8 @@ input[type="range"] { width: 100%; margin: 2px 0; accent-color: var(--accent); }
     if (info.sample) lead = labelOf(out) + 'で保存します。';
     else if (info.type === out) lead = '元と同じ' + labelOf(out) + 'で保存します。';
     else lead = (FORMAT_NAME[info.type] || 'この形式') + 'では書き出せないため、' + labelOf(out) + 'で保存します。';
-    saveNote.textContent = lead + '撮影日時や位置情報などのExif情報は含まれません。';
+    const fallback = out === 'image/webp' ? 'WebPの書き出しに対応していないブラウザではPNGになります。' : '';
+    saveNote.textContent = lead + fallback + '撮影日時や位置情報などのExif情報は含まれません。';
   }
 
   let toastTimer = 0;
@@ -806,11 +807,12 @@ input[type="range"] { width: 100%; margin: 2px 0; accent-color: var(--accent); }
   wrap.addEventListener('pointerup', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     const d = drag;
+    const end = toImg(e);
     cancelDrag();
     const moved = Math.hypot(e.clientX - d.cx, e.clientY - d.cy);
-    const x = Math.floor(Math.min(d.x0, d.x1)), y = Math.floor(Math.min(d.y0, d.y1));
-    const w = Math.min(W, Math.ceil(Math.max(d.x0, d.x1))) - x;
-    const h = Math.min(H, Math.ceil(Math.max(d.y0, d.y1))) - y;
+    const x = Math.floor(Math.min(d.x0, end.x)), y = Math.floor(Math.min(d.y0, end.y));
+    const w = Math.min(W, Math.ceil(Math.max(d.x0, end.x))) - x;
+    const h = Math.min(H, Math.ceil(Math.max(d.y0, end.y))) - y;
     if (moved < 6 || w < 2 || h < 2) return;
     const effect = getEffect();
     const op = { effect, shape: getShape(), x, y, w, h, size: sizeFor(effect, +strength.value) };
@@ -849,10 +851,11 @@ input[type="range"] { width: 100%; margin: 2px 0; accent-color: var(--accent); }
     saveBtn.disabled = true;
     try {
       const want = outType();
+      const base = info.name.replace(/\.[^.]+$/, '') || '画像';
+      const extension = info.ext;
       const blob = await new Promise((res) => cv.toBlob(res, want, JPEG_QUALITY));
       if (!blob) { toast('画像を書き出せませんでした'); return; }
-      const base = info.name.replace(/\.[^.]+$/, '') || '画像';
-      const filename = base + '_加工.' + extFor(blob.type);
+      const filename = base + '_加工.' + extFor(blob.type, extension);
       // WebPの書き出しに対応していないブラウザ（Safariなど）はPNGで返してくる
       const fellBack = blob.type !== want ? '（このブラウザは' + (FORMAT_NAME[want] || 'この形式') + 'で書き出せないためPNGにしました）' : '';
 
